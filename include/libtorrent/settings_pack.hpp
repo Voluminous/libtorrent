@@ -402,6 +402,10 @@ namespace aux {
 			// traversal for WebRTC. It must have the format ``hostname:port``.
 			webtorrent_stun_server,
 
+			// The GUFS network ID to use; isolates from other networks and main
+			// bittorrent dht. Leave blank (default) to keep Mainline DHT compatibility.
+			dht_network_id,
+
 			max_string_setting_internal
 		};
 

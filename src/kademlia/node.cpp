@@ -248,6 +248,15 @@ void node::unreachable(udp::endpoint const& ep)
 
 void node::incoming(aux::listen_socket_handle const& s, msg const& m)
 {
+	// isolate network?
+	const std::string &net_id = m_settings.get_str(settings_pack::dht_network_id);
+	if (!net_id.empty() )
+	{
+		bdecode_node const v_ent = m.message.dict_find_string("v");
+		if (!v_ent || !v_ent.string_value().ends_with(net_id) )
+			return;
+	}
+
 	// is this a reply?
 	bdecode_node const y_ent = m.message.dict_find_string("y");
 	if (!y_ent || y_ent.string_length() != 1)

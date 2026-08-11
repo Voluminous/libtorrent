@@ -674,7 +674,8 @@ namespace {
 		static_assert(lt::version_tiny < 16, "version number not supported by DHT");
 		static char const ver[] = {'L', 'T'
 			, lt::version_major, (lt::version_minor << 4) | lt::version_tiny};
-		e["v"] = std::string(ver, ver+ 4);
+
+		e["v"] = std::string(ver, ver+ 4) + m_settings.get_str(settings_pack::dht_network_id);
 
 		m_send_buf.clear();
 		bencode(std::back_inserter(m_send_buf), e);
