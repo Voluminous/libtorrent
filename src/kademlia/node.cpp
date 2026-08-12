@@ -249,11 +249,17 @@ void node::unreachable(udp::endpoint const& ep)
 void node::incoming(aux::listen_socket_handle const& s, msg const& m)
 {
 	// isolate network?
-	const std::string &net_id = m_settings.get_str(settings_pack::dht_network_id);
+	std::string net_id = m_settings.get_str(settings_pack::dht_network_id);
 	if (!net_id.empty() )
 	{
+		net_id.erase(std::remove(net_id.begin(), net_id.end(), '`'), net_id.end() );
+		net_id.insert(0, 1, '`');
 		bdecode_node const v_ent = m.message.dict_find_string("v");
-		if (!v_ent || !v_ent.string_value().ends_with(net_id) )
+		if (!v_ent)
+			return;
+		auto v_val = v_ent.string_value();
+		auto i = v_val.find('`');
+		if (i == std::string::npos || v_val.substr(i) != net_id)
 			return;
 	}
 

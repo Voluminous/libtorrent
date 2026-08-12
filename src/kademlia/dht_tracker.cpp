@@ -675,6 +675,12 @@ namespace {
 		static char const ver[] = {'L', 'T'
 			, lt::version_major, (lt::version_minor << 4) | lt::version_tiny};
 
+		std::string net_id = m_settings.get_str(settings_pack::dht_network_id);
+		if (!net_id.empty() )
+		{
+			net_id.erase(std::remove(net_id.begin(), net_id.end(), '`'), net_id.end() );
+			net_id.insert(0, 1, '`');
+		}
 		e["v"] = std::string(ver, ver+ 4) + m_settings.get_str(settings_pack::dht_network_id);
 
 		m_send_buf.clear();
