@@ -20,6 +20,7 @@ see LICENSE file.
 #include <libtorrent/kademlia/msg.hpp>
 #include <libtorrent/kademlia/dht_observer.hpp>
 #include <libtorrent/kademlia/dht_settings.hpp>
+#include <libtorrent/kademlia/ed25519.hpp>
 
 #include <libtorrent/bencode.hpp>
 #include <libtorrent/version.hpp>
@@ -34,7 +35,11 @@ see LICENSE file.
 #include <libtorrent/hex.hpp> // to_hex
 #endif
 
+#include <openssl/hmac.h>
+
 using namespace std::placeholders;
+
+using time_period = std::chrono::duration<int, std::ratio<600> >;
 
 namespace libtorrent::dht {
 
@@ -82,10 +87,17 @@ namespace libtorrent::dht {
 		, m_settings(settings)
 		, m_running(false)
 		, m_host_resolver(ios)
-		, m_send_quota(settings.get_int(settings_pack::dht_upload_rate_limit))
+		, m_send_quota(settings.get_int(settings_pack::dht_upload_rate_limit) )
 		, m_last_tick(aux::time_now())
 		, m_ioc(ios)
+		, m_net_isolating(!settings.get_str(settings_pack::network_skey).empty() )
 	{
+		auto spkey = settings.get_str(settings_pack::network_pkey);
+		std::memcpy(m_net_pkey.bytes.data(), spkey.c_str(), spkey.size() );
+
+		auto sskey = settings.get_str(settings_pack::network_skey);
+		std::memcpy(m_net_skey.bytes.data(), sskey.c_str(), sskey.size() );
+
 		m_blocker.set_block_timer(m_settings.get_int(settings_pack::dht_block_timeout));
 		m_blocker.set_rate_limit(m_settings.get_int(settings_pack::dht_block_ratelimit));
 	}
@@ -554,6 +566,50 @@ namespace libtorrent::dht {
 		m_log->log_packet(dht_logger::incoming_message, buf, ep);
 #endif
 
+		//check network isolation
+		if (m_net_isolating)
+		{
+			unsigned char tag[EVP_MAX_MD_SIZE];
+			unsigned int tag_len = 0;
+			bdecode_node to_hash = m_msg.dict_find_dict("a"); 
+			if(!to_hash) to_hash = m_msg.dict_find_dict("r");
+			if(!to_hash) to_hash = m_msg.dict_find_string("N");
+			if(!to_hash)
+				return false;
+			
+			bdecode_node n_ent = m_msg.dict_find_string("n");
+			if (!n_ent)
+				return false;
+
+/*
+#ifndef TORRENT_DISABLE_LOGGING
+			auto binary_data = n_ent.string_value();
+			std::string hex_out;
+			hex_out.reserve(binary_data.size() * 2); 
+			
+			for (unsigned char byte : binary_data) {
+				hex_out += std::format("{:02x}", byte); 
+			}
+			m_log->log(dht_logger::tracker, "Receiving packet with net tag: %s", hex_out.c_str() );
+#endif
+*/
+
+			auto ctime = std::chrono::system_clock::now();
+			auto rounded = std::chrono::floor<time_period>(ctime);
+			int intervals = rounded.time_since_epoch().count();
+
+			std::string data = std::to_string(intervals);
+			auto enc = to_hash.data_section();
+			data.append(enc.data(), static_cast<unsigned long>(enc.size() ) );
+
+			HMAC(EVP_sha256(), m_net_skey.bytes.data(), m_net_skey.len, reinterpret_cast<const unsigned char*>(data.data() ), data.size(), tag, &tag_len);
+
+			if (tag_len != static_cast<unsigned long>(n_ent.string_length() ) )
+				return false;
+			if (CRYPTO_memcmp(tag, n_ent.string_ptr(), tag_len) )
+				return false;
+		}
+
 		libtorrent::dht::msg const m(m_msg, ep);
 		for (auto& n : m_nodes)
 			n.second.dht.incoming(s, m);
@@ -675,13 +731,46 @@ namespace {
 		static char const ver[] = {'L', 'T'
 			, lt::version_major, (lt::version_minor << 4) | lt::version_tiny};
 
-		std::string net_id = m_settings.get_str(settings_pack::dht_network_id);
-		if (!net_id.empty() )
+		e["v"] = std::string(ver, ver+ 4);
+
+		//establish network isolation
+		if (m_net_isolating)
 		{
-			net_id.erase(std::remove(net_id.begin(), net_id.end(), '`'), net_id.end() );
-			net_id.insert(0, 1, '`');
+			unsigned char tag[EVP_MAX_MD_SIZE];
+			unsigned int tag_len = 0;
+			entry *to_hash = e.find_key("a"); 
+			if(!to_hash) to_hash = e.find_key("r");
+			if(!to_hash) 
+			{
+				for (auto &it : m_nodes)
+				{
+					const auto &id = it.second.dht.nid();
+					to_hash = &(e["N"] = id);
+					break;
+				}
+			}
+
+			auto ctime = std::chrono::system_clock::now();
+			auto rounded = std::chrono::floor<time_period>(ctime);
+			int intervals = rounded.time_since_epoch().count();
+			std::string data = std::to_string(intervals);
+			bencode(std::back_inserter(data), *to_hash);
+
+			HMAC(EVP_sha256(), m_net_skey.bytes.data(), m_net_skey.len, reinterpret_cast<const unsigned char*>(data.c_str() ), data.size(), tag, &tag_len);
+
+			e["n"] = span<const char>(reinterpret_cast<char*>(tag), tag_len);
+
+/* #ifndef TORRENT_DISABLE_LOGGING
+			auto binary_data = e["n"].string();
+			std::string hex_out;
+			hex_out.reserve(binary_data.size() * 2); 
+			
+			for (unsigned char byte : binary_data) {
+				hex_out += std::format("{:02x}", byte); 
+			}
+			m_log->log(dht_logger::tracker, "Sending packet with net tag: %s", hex_out.c_str() );
+#endif */
 		}
-		e["v"] = std::string(ver, ver+ 4) + m_settings.get_str(settings_pack::dht_network_id);
 
 		m_send_buf.clear();
 		bencode(std::back_inserter(m_send_buf), e);

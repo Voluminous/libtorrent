@@ -199,6 +199,10 @@ namespace libtorrent::dht {
 		time_point m_last_tick;
 
 		io_context& m_ioc;
+
+		public_key m_net_pkey;
+		secret_key m_net_skey;
+		bool m_net_isolating;
 	};
 } // namespace libtorrent::dht
 

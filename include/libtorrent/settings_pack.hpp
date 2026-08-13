@@ -402,9 +402,15 @@ namespace aux {
 			// traversal for WebRTC. It must have the format ``hostname:port``.
 			webtorrent_stun_server,
 
-			// The network ID to use; isolates from other networks and main
-			// bittorrent dht. Leave blank (default) to keep Mainline DHT compatibility.
-			dht_network_id,
+			// the network public key, defaults to empty
+			network_pkey,
+
+			// the network private key, used for network isolation, defaults to empty
+			// empty key means disable isolation
+			network_skey,
+
+			// the network secret, defaults to empty
+			network_secret,
 
 			max_string_setting_internal
 		};
